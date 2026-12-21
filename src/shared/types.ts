@@ -173,12 +173,25 @@ export interface InternetSyncSettings {
   aliasBindings: Record<string, string>
 }
 
+export type ThemeId = 'neon-glass' | 'light' | 'oled-black' | 'emerald' | 'cyber-sunset' | 'royal-violet'
+export type WallpaperId = 'none' | 'aurora' | 'synthwave' | 'liquid' | 'mountains' | 'crystals' | 'nebula' | 'custom'
+
+export interface AppearanceSettings {
+  theme: ThemeId
+  wallpaper: WallpaperId
+  customWallpaperPath: string
+  customWallpaperDataUrl: string
+  wallpaperOpacity: number
+  glassBlur: number
+}
+
 export interface AppSettings {
   autoWatch: boolean
   backupRetention: number
   customUpdateFeedUrl: string
   githubUpdateToken: string
   onboardingCompleted: boolean
+  appearance: AppearanceSettings
   internet: InternetSyncSettings
 }
 
@@ -235,12 +248,34 @@ export interface InternetRuntimeStatus {
   lastError?: string
 }
 
+export const THEME_IDS: ThemeId[] = ['neon-glass', 'light', 'oled-black', 'emerald', 'cyber-sunset', 'royal-violet']
+export const WALLPAPER_IDS: WallpaperId[] = [
+  'none',
+  'aurora',
+  'synthwave',
+  'liquid',
+  'mountains',
+  'crystals',
+  'nebula',
+  'custom'
+]
+
+export const DEFAULT_APPEARANCE: AppearanceSettings = {
+  theme: 'neon-glass',
+  wallpaper: 'none',
+  customWallpaperPath: '',
+  customWallpaperDataUrl: '',
+  wallpaperOpacity: 62,
+  glassBlur: 18
+}
+
 export const DEFAULT_SETTINGS: AppSettings = {
   autoWatch: false,
   backupRetention: 20,
   customUpdateFeedUrl: '',
   githubUpdateToken: '',
   onboardingCompleted: false,
+  appearance: structuredClone(DEFAULT_APPEARANCE),
   internet: {
     enabled: false,
     role: 'master',

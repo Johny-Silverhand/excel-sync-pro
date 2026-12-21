@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { basename } from 'node:path'
+import { copyFile, mkdir, readFile, readdir, unlink } from 'node:fs/promises'
+import { basename, extname, join } from 'node:path'
 import { BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { createDemoWorkspace } from '../shared/excel/demo'
 import { applySync, dryRunSync } from '../shared/excel/engine'
@@ -11,7 +12,8 @@ import { excelDialogFilters, isReadableWorkbook } from '../shared/excel/formats'
 import { randomPassphrase, randomRoomId } from '../shared/crypto'
 import type { AppSettings, AppState, SyncRequest, SyncRule, TargetWorkbook } from '../shared/types'
 import { applyDemoProject, createProject, deleteProject, renameProject, switchProject } from '../shared/projects'
-import { backupsDir, demoDir } from './paths'
+import { backupsDir, demoDir, wallpapersDir } from './paths'
+import { normalizeAppearance } from '../shared/appearance'
 import { loadState, updateState } from './store'
 import { startWatch, stopWatch } from './watcher'
 import {
@@ -197,12 +199,75 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
 
   ipcMain.handle('settings:save', async (_e, settings: AppSettings) => {
     const state = await updateState((s) => {
-      s.settings = settings
+      s.settings = {
+        ...settings,
+        appearance: normalizeAppearance(settings.appearance)
+      }
     })
     await refreshWatch(getWindow)
     await startInternetSync(getWindow())
     getWindow()?.webContents.send('state:changed')
     return state
+  })
+
+  ipcMain.handle('appearance:pickWallpaper', async () => {
+    const win = getWindow()
+    const options = {
+      title: 'Выберите обои',
+      properties: ['openFile'] as Array<'openFile'>,
+      filters: [{ name: 'Изображения', extensions: ['png', 'jpg', 'jpeg', 'webp'] }]
+    }
+    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    const source = result.canceled ? null : result.filePaths[0]
+    if (!source) return null
+    const ext = extname(source).toLowerCase()
+    if (!['.png', '.jpg', '.jpeg', '.webp'].includes(ext)) {
+      throw new Error('Поддерживаются изображения PNG, JPG и WEBP')
+    }
+    await mkdir(wallpapersDir(), { recursive: true })
+    for (const name of await readdir(wallpapersDir()).catch(() => [])) {
+      if (name.startsWith('custom.')) await unlink(join(wallpapersDir(), name)).catch(() => undefined)
+    }
+    const dest = join(wallpapersDir(), `custom${ext}`)
+    await copyFile(source, dest)
+    const dataUrl = await fileToDataUrl(dest)
+    const state = await updateState((s) => {
+      s.settings.appearance = normalizeAppearance({
+        ...s.settings.appearance,
+        wallpaper: 'custom',
+        customWallpaperPath: dest,
+        customWallpaperDataUrl: ''
+      })
+    })
+    getWindow()?.webContents.send('state:changed')
+    return { state, dataUrl, path: dest }
+  })
+
+  ipcMain.handle('appearance:loadWallpaper', async () => {
+    const state = await loadState()
+    const path = state.settings.appearance.customWallpaperPath
+    if (!path) return null
+    try {
+      return await fileToDataUrl(path)
+    } catch {
+      return null
+    }
+  })
+
+  ipcMain.handle('appearance:clearWallpaper', async () => {
+    const state = await loadState()
+    const path = state.settings.appearance.customWallpaperPath
+    if (path) await unlink(path).catch(() => undefined)
+    const next = await updateState((s) => {
+      s.settings.appearance = normalizeAppearance({
+        ...s.settings.appearance,
+        wallpaper: s.settings.appearance.wallpaper === 'custom' ? 'none' : s.settings.appearance.wallpaper,
+        customWallpaperPath: '',
+        customWallpaperDataUrl: ''
+      })
+    })
+    getWindow()?.webContents.send('state:changed')
+    return next
   })
 
   ipcMain.handle('fs:openPath', async (_e, filePath: string) => shell.openPath(filePath))
@@ -263,6 +328,13 @@ export async function refreshWatch(getWindow: () => BrowserWindow | null): Promi
   } else {
     await stopWatch()
   }
+}
+
+async function fileToDataUrl(filePath: string): Promise<string> {
+  const buf = await readFile(filePath)
+  const ext = extname(filePath).toLowerCase()
+  const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg'
+  return `data:${mime};base64,${buf.toString('base64')}`
 }
 
 function slugAlias(fileName: string): string {

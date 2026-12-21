@@ -5,6 +5,7 @@ import './styles.css'
 import { ensureApi } from './api'
 
 ensureApi()
+document.documentElement.dataset.theme = 'neon-glass'
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

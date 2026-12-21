@@ -5,6 +5,10 @@ import { CentralEditor, type CentralEditorHandle } from './CentralEditor'
 import { HelpTip } from './HelpTip'
 import { OnboardingTour } from './OnboardingTour'
 import { ProjectSwitcher } from './ProjectSwitcher'
+import { AppearancePanel } from './AppearancePanel'
+import { applyAppearance, THEME_OPTIONS, wallpaperSrc } from './appearance'
+import { nextTheme, normalizeAppearance } from '../../shared/appearance'
+import type { AppearanceSettings } from '../../shared/types'
 import {
   DEFAULT_SETTINGS,
   type AppSettings,
@@ -69,10 +73,16 @@ export default function App() {
   const [editorDirty, setEditorDirty] = useState(false)
   const [pendingAction, setPendingAction] = useState<{ run: () => Promise<void> } | null>(null)
   const editorRef = useRef<CentralEditorHandle>(null)
+  const [customWallpaperSrc, setCustomWallpaperSrc] = useState('')
 
   const refresh = async () => {
     const next = await api().getState()
     setState(next)
+    applyAppearance(normalizeAppearance(next.settings.appearance))
+    if (next.settings.appearance.wallpaper === 'custom') {
+      const dataUrl = next.settings.appearance.customWallpaperDataUrl || (await api().loadCustomWallpaper())
+      setCustomWallpaperSrc(dataUrl || '')
+    }
     if (next.central?.path) {
       try {
         const meta = await api().inspectWorkbook(next.central.path)
@@ -155,12 +165,25 @@ export default function App() {
     }
   }
 
+  const appearance = normalizeAppearance(state?.settings.appearance)
+  const activeWallpaper = state ? wallpaperSrc(appearance, customWallpaperSrc) : undefined
+
+  const saveAppearance = async (nextAppearance: AppearanceSettings) => {
+    if (!state) return
+    const appearanceNext = normalizeAppearance(nextAppearance)
+    applyAppearance(appearanceNext)
+    setState({ ...state, settings: { ...state.settings, appearance: appearanceNext } })
+    await api().saveSettings({ ...state.settings, appearance: appearanceNext })
+    await refresh()
+  }
+
   if (!state) {
     return <div className="empty">Загрузка ExcelSync Pro…</div>
   }
 
   return (
     <div className="app">
+      {activeWallpaper && <div className="wallpaper-layer" style={{ backgroundImage: `url(${JSON.stringify(activeWallpaper)})` }} />}
       <header className="titlebar">
         <div className="brand">
           <img src={logoUrl} alt="ExcelSync Pro" />
@@ -176,6 +199,12 @@ export default function App() {
           <span className={`pill net ${internet.status === 'connected' ? 'on' : ''}`}>
             Интернет: {internet.status === 'disabled' ? 'выкл.' : internet.message}
           </span>
+          <button
+            className="btn tour-launch"
+            onClick={() => void saveAppearance({ ...appearance, theme: nextTheme(appearance.theme) })}
+          >
+            Тема: {THEME_OPTIONS.find((item) => item.id === appearance.theme)?.name ?? 'Неон'}
+          </button>
           <button className="btn tour-launch" data-tour="tour-replay" onClick={() => setTourOpen(true)}>
             Обучение
           </button>
@@ -235,6 +264,9 @@ export default function App() {
           </button>
           <button className={tab === 'settings' ? 'active' : ''} onClick={() => setTab('settings')}>
             Настройки
+          </button>
+          <button className="tour-launch" onClick={() => setTab('settings')}>
+            Темы и обои
           </button>
           <button className="tour-launch" onClick={() => setTourOpen(true)}>
             Обучение
@@ -309,6 +341,30 @@ export default function App() {
               setInternet={setInternet}
               setUpdates={setUpdates}
               onReplayTour={() => setTourOpen(true)}
+              customWallpaperSrc={customWallpaperSrc}
+              onAppearance={saveAppearance}
+              onPickCustom={async () => {
+                const picked = await api().pickCustomWallpaper()
+                if (!picked) return false
+                setCustomWallpaperSrc(picked.dataUrl)
+                await refresh()
+                return true
+              }}
+              onClearCustom={async () => {
+                await api().clearCustomWallpaper()
+                setCustomWallpaperSrc('')
+                await refresh()
+              }}
+              onCustomFile={async (file) => {
+                const dataUrl = await readFileAsDataUrl(file)
+                setCustomWallpaperSrc(dataUrl)
+                await saveAppearance({
+                  ...appearance,
+                  wallpaper: 'custom',
+                  customWallpaperDataUrl: dataUrl,
+                  customWallpaperPath: file.name
+                })
+              }}
             />
           )}
         </main>
@@ -1216,6 +1272,11 @@ function SettingsView(props: {
   setInternet: (status: InternetRuntimeStatus) => void
   setUpdates: (status: UpdateStatus) => void
   onReplayTour: () => void
+  customWallpaperSrc: string
+  onAppearance: (next: AppearanceSettings) => Promise<void>
+  onPickCustom: () => Promise<boolean>
+  onClearCustom: () => Promise<void>
+  onCustomFile: (file: File) => Promise<void>
 }) {
   const [settings, setSettings] = useState<AppSettings>(props.state.settings ?? DEFAULT_SETTINGS)
   useEffect(() => setSettings(props.state.settings), [props.state.settings])
@@ -1229,6 +1290,14 @@ function SettingsView(props: {
 
   return (
     <div className="grid-2">
+      <AppearancePanel
+        appearance={normalizeAppearance(settings.appearance)}
+        customSrc={props.customWallpaperSrc}
+        onChange={(next) => void props.onAppearance(next)}
+        onPickCustom={props.onPickCustom}
+        onClearCustom={props.onClearCustom}
+        onCustomFile={props.onCustomFile}
+      />
       <section className="card field">
         <div className="spread">
           <h2>Основные</h2>
@@ -1481,6 +1550,15 @@ function PreviewTable(props: { preview: SheetPreview; onPick?: (address: string,
       </table>
     </div>
   )
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result ?? ''))
+    reader.onerror = () => reject(reader.error)
+    reader.readAsDataURL(file)
+  })
 }
 
 function modeLabel(mode: SyncRule['mode']): string {

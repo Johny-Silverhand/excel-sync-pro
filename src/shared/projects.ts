@@ -1,3 +1,4 @@
+import { normalizeAppearance } from './appearance'
 import {
   DEFAULT_PROJECT_ID,
   DEFAULT_PROJECT_NAME,
@@ -21,7 +22,10 @@ interface LegacyState {
   targets?: TargetWorkbook[]
   rules?: SyncRule[]
   history?: SyncLogEntry[]
-  settings?: Partial<AppSettings> & { internet?: Partial<AppSettings['internet']> }
+  settings?: Partial<AppSettings> & {
+    internet?: Partial<AppSettings['internet']>
+    appearance?: Partial<AppSettings['appearance']>
+  }
 }
 
 export function migrateState(raw: unknown): AppState {
@@ -185,6 +189,10 @@ function mergeSettings(settings?: LegacyState['settings']): AppSettings {
   return {
     ...base,
     ...settings,
+    appearance: normalizeAppearance({
+      ...base.appearance,
+      ...settings?.appearance
+    }),
     internet: {
       ...base.internet,
       ...settings?.internet,

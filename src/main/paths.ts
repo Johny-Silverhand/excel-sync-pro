@@ -20,3 +20,7 @@ export function demoDir(): string {
 export function logsDir(): string {
   return join(userDataDir(), 'logs')
 }
+
+export function wallpapersDir(): string {
+  return join(userDataDir(), 'wallpapers')
+}

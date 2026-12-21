@@ -46,6 +46,10 @@ const api = {
     ipcRenderer.invoke('project:rename', projectId, name),
   deleteProject: (projectId: string): Promise<AppState> => ipcRenderer.invoke('project:delete', projectId),
   saveSettings: (settings: AppSettings): Promise<AppState> => ipcRenderer.invoke('settings:save', settings),
+  pickCustomWallpaper: (): Promise<{ state: AppState; dataUrl: string; path: string } | null> =>
+    ipcRenderer.invoke('appearance:pickWallpaper'),
+  loadCustomWallpaper: (): Promise<string | null> => ipcRenderer.invoke('appearance:loadWallpaper'),
+  clearCustomWallpaper: (): Promise<AppState> => ipcRenderer.invoke('appearance:clearWallpaper'),
   openPath: (filePath: string): Promise<string> => ipcRenderer.invoke('fs:openPath', filePath),
   showInFolder: (filePath: string): Promise<void> => ipcRenderer.invoke('fs:showInFolder', filePath),
   internetStatus: (): Promise<InternetRuntimeStatus> => ipcRenderer.invoke('internet:status'),

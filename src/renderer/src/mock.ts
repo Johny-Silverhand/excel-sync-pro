@@ -382,6 +382,24 @@ export function createMockApi() {
       state = persistedState({ ...state, settings })
       return state
     },
+    pickCustomWallpaper: async () => null,
+    loadCustomWallpaper: async () => state.settings.appearance.customWallpaperDataUrl || null,
+    clearCustomWallpaper: async () => {
+      state = persistedState({
+        ...state,
+        settings: {
+          ...state.settings,
+          appearance: {
+            ...state.settings.appearance,
+            wallpaper: state.settings.appearance.wallpaper === 'custom' ? 'none' : state.settings.appearance.wallpaper,
+            customWallpaperPath: '',
+            customWallpaperDataUrl: ''
+          }
+        }
+      })
+      emit('state:changed')
+      return state
+    },
     openPath: async () => '',
     showInFolder: async () => undefined,
     internetStatus: async () => ({

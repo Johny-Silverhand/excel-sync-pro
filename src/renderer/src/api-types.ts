@@ -37,6 +37,9 @@ export interface ExcelSyncApi {
   renameProject: (projectId: string, name: string) => Promise<AppState>
   deleteProject: (projectId: string) => Promise<AppState>
   saveSettings: (settings: AppSettings) => Promise<AppState>
+  pickCustomWallpaper: () => Promise<{ state: AppState; dataUrl: string; path: string } | null>
+  loadCustomWallpaper: () => Promise<string | null>
+  clearCustomWallpaper: () => Promise<AppState>
   openPath: (filePath: string) => Promise<string>
   showInFolder: (filePath: string) => Promise<void>
   internetStatus: () => Promise<InternetRuntimeStatus>
