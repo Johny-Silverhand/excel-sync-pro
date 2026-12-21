@@ -3,6 +3,9 @@ import type {
   AppState,
   DryRunResult,
   InternetRuntimeStatus,
+  CentralSaveRequest,
+  CentralSaveResult,
+  CentralSheetView,
   SheetPreview,
   SyncRequest,
   SyncResult,
@@ -17,6 +20,8 @@ export interface ExcelSyncApi {
   openWorkbook: (kind?: 'read' | 'write') => Promise<string | null>
   inspectWorkbook: (filePath: string) => Promise<WorkbookMeta>
   previewSheet: (filePath: string, sheet: string) => Promise<SheetPreview>
+  loadCentralSheet: (filePath: string, sheet: string, maxRows?: number) => Promise<CentralSheetView>
+  saveCentralSheet: (request: CentralSaveRequest) => Promise<CentralSaveResult>
   setCentral: (filePath: string) => Promise<{ state: AppState; meta: WorkbookMeta }>
   addTarget: (filePath: string, displayName?: string) => Promise<AppState>
   updateTarget: (id: string, patch: Partial<TargetWorkbook>) => Promise<AppState>
@@ -27,6 +32,10 @@ export interface ExcelSyncApi {
   syncNow: (request?: SyncRequest) => Promise<SyncResult>
   restoreBackup: (backupPath: string, targetPath: string) => Promise<AppState>
   createDemo: () => Promise<AppState>
+  createProject: (name: string) => Promise<AppState>
+  switchProject: (projectId: string) => Promise<AppState>
+  renameProject: (projectId: string, name: string) => Promise<AppState>
+  deleteProject: (projectId: string) => Promise<AppState>
   saveSettings: (settings: AppSettings) => Promise<AppState>
   openPath: (filePath: string) => Promise<string>
   showInFolder: (filePath: string) => Promise<void>
@@ -42,6 +51,7 @@ export interface ExcelSyncApi {
   close: () => Promise<void>
   isMaximized: () => Promise<boolean>
   onStateChanged: (cb: () => void) => () => void
+  onCentralChanged: (cb: () => void) => () => void
   onInternetStatus: (cb: (status: InternetRuntimeStatus) => void) => () => void
   onUpdateStatus: (cb: (status: UpdateStatus) => void) => () => void
   onSyncFinished: (cb: (result: SyncResult) => void) => () => void

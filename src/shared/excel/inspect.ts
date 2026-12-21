@@ -29,8 +29,8 @@ export async function inspectWorkbook(filePath: string): Promise<WorkbookMeta> {
 export async function previewSheet(
   filePath: string,
   sheetName: string,
-  maxRows = 40,
-  maxCols = 16
+  maxRows = 200,
+  maxCols = 30
 ): Promise<SheetPreview> {
   const loaded = await loadWorkbook(filePath)
   const ws = findWorksheet(loaded.wb, sheetName)

@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import logoUrl from '../../../assets/logo.svg'
 import { api } from './api'
+import { CentralEditor, type CentralEditorHandle } from './CentralEditor'
 import { HelpTip } from './HelpTip'
 import { OnboardingTour } from './OnboardingTour'
+import { ProjectSwitcher } from './ProjectSwitcher'
 import {
   DEFAULT_SETTINGS,
   type AppSettings,
@@ -48,7 +50,6 @@ export default function App() {
   const [tab, setTab] = useState<Tab>('dashboard')
   const [state, setState] = useState<AppState | null>(null)
   const [centralMeta, setCentralMeta] = useState<WorkbookMeta | null>(null)
-  const [preview, setPreview] = useState<SheetPreview | null>(null)
   const [activeSheet, setActiveSheet] = useState('')
   const [internet, setInternet] = useState<InternetRuntimeStatus>({
     status: 'disabled',
@@ -65,6 +66,9 @@ export default function App() {
   const [maximized, setMaximized] = useState(false)
   const [tourOpen, setTourOpen] = useState(false)
   const [syncDone, setSyncDone] = useState(false)
+  const [editorDirty, setEditorDirty] = useState(false)
+  const [pendingAction, setPendingAction] = useState<{ run: () => Promise<void> } | null>(null)
+  const editorRef = useRef<CentralEditorHandle>(null)
 
   const refresh = async () => {
     const next = await api().getState()
@@ -76,14 +80,12 @@ export default function App() {
         const sheet = activeSheet && meta.sheets.some((s) => s.name === activeSheet) ? activeSheet : meta.sheets[0]?.name
         if (sheet) {
           setActiveSheet(sheet)
-          setPreview(await api().previewSheet(next.central.path, sheet))
         }
       } catch (err) {
         pushToast('error', err instanceof Error ? err.message : 'Не удалось прочитать центральную таблицу')
       }
     } else {
       setCentralMeta(null)
-      setPreview(null)
     }
   }
 
@@ -112,6 +114,14 @@ export default function App() {
     ]
     return () => off.forEach((fn) => fn())
   }, [])
+
+  const guardDirty = async (action: () => Promise<void>) => {
+    if (editorRef.current?.isDirty() || editorDirty) {
+      setPendingAction({ run: action })
+      return
+    }
+    await action()
+  }
 
   const pushToast = (kind: string, message: string) => {
     const id = crypto.randomUUID()
@@ -185,6 +195,35 @@ export default function App() {
 
       <div className="shell">
         <nav className="nav">
+          <ProjectSwitcher
+            projects={state.projects ?? []}
+            activeProjectId={state.activeProjectId}
+            onSwitch={(projectId) =>
+              guardDirty(async () => {
+                await api().switchProject(projectId)
+                setActiveSheet('')
+                await refresh()
+              })
+            }
+            onCreate={(name) =>
+              guardDirty(async () => {
+                await api().createProject(name)
+                setActiveSheet('')
+                await refresh()
+              })
+            }
+            onRename={async (projectId, name) => {
+              await api().renameProject(projectId, name)
+              await refresh()
+            }}
+            onDelete={(projectId) =>
+              guardDirty(async () => {
+                await api().deleteProject(projectId)
+                setActiveSheet('')
+                await refresh()
+              })
+            }
+          />
           <button className={tab === 'dashboard' ? 'active' : ''} onClick={() => setTab('dashboard')}>
             Обзор
           </button>
@@ -220,16 +259,19 @@ export default function App() {
             <Dashboard
               state={state}
               centralMeta={centralMeta}
-              preview={preview}
               activeSheet={activeSheet}
               busy={busy}
               onSheet={async (sheet) => {
-                setActiveSheet(sheet)
-                if (state.central) setPreview(await api().previewSheet(state.central.path, sheet))
+                await guardDirty(async () => {
+                  setActiveSheet(sheet)
+                })
               }}
               onRefresh={refresh}
               onSync={runSync}
               onToast={pushToast}
+              editorRef={editorRef}
+              onDirtyChange={setEditorDirty}
+              guardDirty={guardDirty}
               onDryRun={async () => {
                 const result = await api().dryRun({})
                 setDryRun(result)
@@ -305,6 +347,47 @@ export default function App() {
         ))}
       </div>
 
+      {pendingAction && (
+        <div className="modal-backdrop">
+          <div className="modal card">
+            <h3>Несохранённые правки</h3>
+            <p>В центральной таблице есть несохранённые изменения. Сохранить их перед переключением?</p>
+            <div className="row">
+              <button
+                className="btn primary"
+                onClick={() => {
+                  void (async () => {
+                    const ok = await editorRef.current?.save()
+                    if (!ok) return
+                    const action = pendingAction.run
+                    setPendingAction(null)
+                    await action()
+                  })()
+                }}
+              >
+                Сохранить и продолжить
+              </button>
+              <button
+                className="btn danger"
+                onClick={() => {
+                  void (async () => {
+                    await editorRef.current?.discard()
+                    const action = pendingAction.run
+                    setPendingAction(null)
+                    await action()
+                  })()
+                }}
+              >
+                Отменить правки
+              </button>
+              <button className="btn" onClick={() => setPendingAction(null)}>
+                Остаться
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {tourOpen && (
         <OnboardingTour
           state={state}
@@ -344,7 +427,6 @@ export default function App() {
 function Dashboard(props: {
   state: AppState
   centralMeta: WorkbookMeta | null
-  preview: SheetPreview | null
   activeSheet: string
   busy: boolean
   onSheet: (sheet: string) => Promise<void>
@@ -352,8 +434,11 @@ function Dashboard(props: {
   onSync: (request?: { ruleIds?: string[]; targetIds?: string[] }) => Promise<void>
   onToast: (kind: string, message: string) => void
   onDryRun: () => Promise<void>
+  editorRef: RefObject<CentralEditorHandle | null>
+  onDirtyChange: (dirty: boolean) => void
+  guardDirty: (action: () => Promise<void>) => Promise<void>
 }) {
-  const { state, centralMeta, preview } = props
+  const { state, centralMeta } = props
 
   const pickCentral = async (filePath?: string | null) => {
     const path = filePath ?? (await api().openWorkbook('read'))
@@ -369,6 +454,14 @@ function Dashboard(props: {
     await props.onRefresh()
   }
 
+  const createDemo = async () => {
+    await props.guardDirty(async () => {
+      await api().createDemo()
+      await props.onRefresh()
+      props.onToast('success', 'Демо-проект создан')
+    })
+  }
+
   if (!state.central) {
     return (
       <div className="card empty" data-tour="tour-welcome">
@@ -380,15 +473,7 @@ function Dashboard(props: {
             <button className="btn primary" data-tour="tour-central-pick" onClick={() => void pickCentral()}>
               Выбрать центральную таблицу
             </button>
-            <button
-              className="btn good"
-              data-tour="tour-demo"
-              onClick={async () => {
-                await api().createDemo()
-                await props.onRefresh()
-                props.onToast('success', 'Демо-проект создан')
-              }}
-            >
+            <button className="btn good" data-tour="tour-demo" onClick={() => void createDemo()}>
               Создать демо-проект
             </button>
           </div>
@@ -398,15 +483,19 @@ function Dashboard(props: {
   }
 
   return (
-    <div className="grid-2" data-tour="tour-welcome">
+    <div className="dashboard" data-tour="tour-welcome">
       <section className="card" data-tour="tour-central">
         <div className="spread">
           <h2>Центральная таблица</h2>
           <div className="row">
-            <button className="btn" data-tour="tour-central-pick" onClick={() => void pickCentral()}>
+            <button
+              className="btn"
+              data-tour="tour-central-pick"
+              onClick={() => void props.guardDirty(() => pickCentral())}
+            >
               Сменить файл
             </button>
-            <button className="btn" data-tour="tour-demo" onClick={() => void api().createDemo().then(props.onRefresh)}>
+            <button className="btn" data-tour="tour-demo" onClick={() => void createDemo()}>
               Создать демо-проект
             </button>
           </div>
@@ -417,7 +506,7 @@ function Dashboard(props: {
           onDrop={(e) => {
             e.preventDefault()
             const file = e.dataTransfer.files[0] as File & { path?: string }
-            if (file?.path) void pickCentral(file.path)
+            if (file?.path) void props.guardDirty(() => pickCentral(file.path))
           }}
         >
           Перетащите сюда файл .xlsx, .xlsm или .xls
@@ -447,7 +536,19 @@ function Dashboard(props: {
             </button>
           ))}
         </div>
-        {preview && <PreviewTable preview={preview} />}
+        {state.central && props.activeSheet && (
+          <CentralEditor
+            ref={props.editorRef}
+            filePath={state.central.path}
+            sheet={props.activeSheet}
+            format={centralMeta?.format}
+            busy={props.busy}
+            onToast={props.onToast}
+            onSync={() => props.onSync()}
+            onSaved={props.onRefresh}
+            onDirtyChange={props.onDirtyChange}
+          />
+        )}
       </section>
 
       <section className="card" data-tour="tour-targets">

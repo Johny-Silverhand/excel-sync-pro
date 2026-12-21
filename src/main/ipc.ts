@@ -4,12 +4,15 @@ import { BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { createDemoWorkspace } from '../shared/excel/demo'
 import { applySync, dryRunSync } from '../shared/excel/engine'
 import { inspectWorkbook, previewSheet } from '../shared/excel/inspect'
+import { loadCentralSheet, saveCentralSheet } from '../shared/excel/central-edit'
+import type { CentralSaveRequest } from '../shared/types'
 import { restoreBackup } from '../shared/excel/backup'
 import { excelDialogFilters, isReadableWorkbook } from '../shared/excel/formats'
 import { randomPassphrase, randomRoomId } from '../shared/crypto'
 import type { AppSettings, AppState, SyncRequest, SyncRule, TargetWorkbook } from '../shared/types'
+import { applyDemoProject, createProject, deleteProject, renameProject, switchProject } from '../shared/projects'
 import { backupsDir, demoDir } from './paths'
-import { loadState, saveState, updateState } from './store'
+import { loadState, updateState } from './store'
 import { startWatch, stopWatch } from './watcher'
 import {
   broadcastLocalWrites,
@@ -35,6 +38,23 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
 
   ipcMain.handle('workbook:inspect', async (_e, filePath: string) => inspectWorkbook(filePath))
   ipcMain.handle('workbook:preview', async (_e, filePath: string, sheet: string) => previewSheet(filePath, sheet))
+  ipcMain.handle('central:loadSheet', async (_e, filePath: string, sheet: string, maxRows?: number) =>
+    loadCentralSheet(filePath, sheet, maxRows ?? 200, 30)
+  )
+  ipcMain.handle('central:save', async (_e, request: CentralSaveRequest) => {
+    const state = await loadState()
+    if (!state.central?.path) {
+      return { ok: false, message: 'Сначала выберите центральную таблицу.', warnings: [] }
+    }
+    const result = await saveCentralSheet(state.central.path, request, {
+      backupsDir: backupsDir(),
+      backupRetention: state.settings.backupRetention
+    })
+    if (result.ok) {
+      getWindow()?.webContents.send('central:changed')
+    }
+    return result
+  })
 
   ipcMain.handle('central:set', async (_e, filePath: string) => {
     if (!isReadableWorkbook(filePath)) {
@@ -132,16 +152,47 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
 
   ipcMain.handle('demo:create', async () => {
     const demo = await createDemoWorkspace(demoDir())
-    const current = await loadState()
-    const next: AppState = {
-      ...demo.state,
-      settings: current.settings,
-      history: current.history
-    }
-    await saveState(next)
+    const next = await updateState((state) =>
+      applyDemoProject(
+        state,
+        {
+          central: demo.state.central!,
+          targets: demo.state.targets,
+          rules: demo.state.rules
+        },
+        randomUUID()
+      )
+    )
     await refreshWatch(getWindow)
     getWindow()?.webContents.send('state:changed')
     return next
+  })
+
+  ipcMain.handle('project:create', async (_e, name: string) => {
+    const state = await updateState((s) => createProject(s, name, randomUUID()))
+    await refreshWatch(getWindow)
+    getWindow()?.webContents.send('state:changed')
+    return state
+  })
+
+  ipcMain.handle('project:switch', async (_e, projectId: string) => {
+    const state = await updateState((s) => switchProject(s, projectId))
+    await refreshWatch(getWindow)
+    getWindow()?.webContents.send('state:changed')
+    return state
+  })
+
+  ipcMain.handle('project:rename', async (_e, projectId: string, name: string) => {
+    const state = await updateState((s) => renameProject(s, projectId, name))
+    getWindow()?.webContents.send('state:changed')
+    return state
+  })
+
+  ipcMain.handle('project:delete', async (_e, projectId: string) => {
+    const state = await updateState((s) => deleteProject(s, projectId))
+    await refreshWatch(getWindow)
+    getWindow()?.webContents.send('state:changed')
+    return state
   })
 
   ipcMain.handle('settings:save', async (_e, settings: AppSettings) => {
@@ -202,9 +253,12 @@ export async function runSync(getWindow: () => BrowserWindow | null, request: Sy
 
 export async function refreshWatch(getWindow: () => BrowserWindow | null): Promise<void> {
   const state = await loadState()
-  if (state.settings.autoWatch && state.central?.path) {
+  if (state.central?.path) {
     await startWatch(state.central.path, () => {
-      void runSync(getWindow, { trigger: 'watch' })
+      getWindow()?.webContents.send('central:changed')
+      void loadState().then((latest) => {
+        if (latest.settings.autoWatch) void runSync(getWindow, { trigger: 'watch' })
+      })
     })
   } else {
     await stopWatch()

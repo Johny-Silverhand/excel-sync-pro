@@ -4,6 +4,9 @@ import type {
   AppState,
   DryRunResult,
   InternetRuntimeStatus,
+  CentralSaveRequest,
+  CentralSaveResult,
+  CentralSheetView,
   SheetPreview,
   SyncRequest,
   SyncResult,
@@ -19,6 +22,10 @@ const api = {
   inspectWorkbook: (filePath: string): Promise<WorkbookMeta> => ipcRenderer.invoke('workbook:inspect', filePath),
   previewSheet: (filePath: string, sheet: string): Promise<SheetPreview> =>
     ipcRenderer.invoke('workbook:preview', filePath, sheet),
+  loadCentralSheet: (filePath: string, sheet: string, maxRows?: number): Promise<CentralSheetView> =>
+    ipcRenderer.invoke('central:loadSheet', filePath, sheet, maxRows),
+  saveCentralSheet: (request: CentralSaveRequest): Promise<CentralSaveResult> =>
+    ipcRenderer.invoke('central:save', request),
   setCentral: (filePath: string): Promise<{ state: AppState; meta: WorkbookMeta }> =>
     ipcRenderer.invoke('central:set', filePath),
   addTarget: (filePath: string, displayName?: string): Promise<AppState> =>
@@ -33,6 +40,11 @@ const api = {
   restoreBackup: (backupPath: string, targetPath: string): Promise<AppState> =>
     ipcRenderer.invoke('history:restore', backupPath, targetPath),
   createDemo: (): Promise<AppState> => ipcRenderer.invoke('demo:create'),
+  createProject: (name: string): Promise<AppState> => ipcRenderer.invoke('project:create', name),
+  switchProject: (projectId: string): Promise<AppState> => ipcRenderer.invoke('project:switch', projectId),
+  renameProject: (projectId: string, name: string): Promise<AppState> =>
+    ipcRenderer.invoke('project:rename', projectId, name),
+  deleteProject: (projectId: string): Promise<AppState> => ipcRenderer.invoke('project:delete', projectId),
   saveSettings: (settings: AppSettings): Promise<AppState> => ipcRenderer.invoke('settings:save', settings),
   openPath: (filePath: string): Promise<string> => ipcRenderer.invoke('fs:openPath', filePath),
   showInFolder: (filePath: string): Promise<void> => ipcRenderer.invoke('fs:showInFolder', filePath),
@@ -48,6 +60,7 @@ const api = {
   close: (): Promise<void> => ipcRenderer.invoke('window:close'),
   isMaximized: (): Promise<boolean> => ipcRenderer.invoke('window:isMaximized'),
   onStateChanged: (cb: () => void) => subscribe('state:changed', cb),
+  onCentralChanged: (cb: () => void) => subscribe('central:changed', cb),
   onInternetStatus: (cb: (status: InternetRuntimeStatus) => void) => subscribe('internet:status', cb),
   onUpdateStatus: (cb: (status: UpdateStatus) => void) => subscribe('updates:status', cb),
   onSyncFinished: (cb: (result: SyncResult) => void) => subscribe('sync:finished', cb),

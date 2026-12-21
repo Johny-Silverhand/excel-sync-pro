@@ -6,6 +6,7 @@ import JSZip from 'jszip'
 import * as XLSX from 'xlsx'
 import type { AppState, SyncRule, TargetWorkbook } from '../src/shared/types'
 import { DEFAULT_SETTINGS } from '../src/shared/types'
+import { migrateState } from '../src/shared/projects'
 
 export async function tempDir(prefix = 'excelsync-'): Promise<string> {
   return mkdtemp(join(tmpdir(), prefix))
@@ -27,13 +28,13 @@ export async function readCell(filePath: string, sheet: string, address: string)
 }
 
 export function makeState(central: string, targets: TargetWorkbook[], rules: SyncRule[]): AppState {
-  return {
+  return migrateState({
     central: { path: central },
     targets,
     rules,
     settings: structuredClone(DEFAULT_SETTINGS),
     history: []
-  }
+  })
 }
 
 export async function writeLegacyXls(filePath: string): Promise<void> {

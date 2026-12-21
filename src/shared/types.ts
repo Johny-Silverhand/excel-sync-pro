@@ -94,6 +94,32 @@ export interface SheetPreview {
   colCount: number
 }
 
+export interface CentralSheetView {
+  sheet: string
+  headers: string[]
+  displayRows: Array<Array<string | number | boolean | null>>
+  rawRows: string[][]
+  rowCount: number
+  colCount: number
+  loadedRows: number
+  loadedCols: number
+}
+
+export interface CentralSaveRequest {
+  sheet: string
+  cells: Array<{ row: number; col: number; raw: string }>
+  addedRows: string[][]
+  deletedRows: number[]
+}
+
+export interface CentralSaveResult {
+  ok: boolean
+  locked?: boolean
+  message: string
+  warnings: string[]
+  backupPath?: string
+}
+
 export interface PlannedWrite {
   ruleId: string
   ruleName: string
@@ -156,7 +182,20 @@ export interface AppSettings {
   internet: InternetSyncSettings
 }
 
+export interface Project {
+  id: string
+  name: string
+  central: CentralWorkbook | null
+  targets: TargetWorkbook[]
+  rules: SyncRule[]
+  autoWatch: boolean
+  history: SyncLogEntry[]
+  demo?: boolean
+}
+
 export interface AppState {
+  projects: Project[]
+  activeProjectId: string
   central: CentralWorkbook | null
   targets: TargetWorkbook[]
   rules: SyncRule[]
@@ -213,8 +252,27 @@ export const DEFAULT_SETTINGS: AppSettings = {
   }
 }
 
-export function emptyState(): AppState {
+export const DEFAULT_PROJECT_ID = 'default'
+export const DEFAULT_PROJECT_NAME = 'Основной проект'
+export const DEMO_PROJECT_NAME = 'Демо-проект'
+
+export function emptyProject(id = DEFAULT_PROJECT_ID, name = DEFAULT_PROJECT_NAME): Project {
   return {
+    id,
+    name,
+    central: null,
+    targets: [],
+    rules: [],
+    autoWatch: false,
+    history: []
+  }
+}
+
+export function emptyState(): AppState {
+  const project = emptyProject()
+  return {
+    projects: [project],
+    activeProjectId: project.id,
     central: null,
     targets: [],
     rules: [],

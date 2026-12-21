@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import ExcelJS from 'exceljs'
 import type { AppState, SyncRule, TargetWorkbook } from '../types'
 import { DEFAULT_SETTINGS } from '../types'
+import { migrateState } from '../projects'
 
 export interface DemoWorkspace {
   dir: string
@@ -96,13 +97,13 @@ export async function createDemoWorkspace(baseDir: string): Promise<DemoWorkspac
     }
   ]
 
-  const state: AppState = {
+  const state: AppState = migrateState({
     central: { path: centralPath },
     targets: [warehouse, summary],
     rules,
     settings: structuredClone(DEFAULT_SETTINGS),
     history: []
-  }
+  })
 
   return { dir, centralPath, warehousePath, summaryPath, state }
 }
