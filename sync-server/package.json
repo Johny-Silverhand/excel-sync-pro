@@ -1,0 +1,14 @@
+{
+  "name": "excel-sync-pro-server",
+  "version": "1.0.0",
+  "description": "WebSocket relay for ExcelSync Pro internet sync",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node src/index.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.3"
+  }
+}

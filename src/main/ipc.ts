@@ -1,0 +1,221 @@
+import { randomUUID } from 'node:crypto'
+import { basename } from 'node:path'
+import { BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { createDemoWorkspace } from '../shared/excel/demo'
+import { applySync, dryRunSync } from '../shared/excel/engine'
+import { inspectWorkbook, previewSheet } from '../shared/excel/inspect'
+import { restoreBackup } from '../shared/excel/backup'
+import { excelDialogFilters, isReadableWorkbook } from '../shared/excel/formats'
+import { randomPassphrase, randomRoomId } from '../shared/crypto'
+import type { AppSettings, AppState, SyncRequest, SyncRule, TargetWorkbook } from '../shared/types'
+import { backupsDir, demoDir } from './paths'
+import { loadState, saveState, updateState } from './store'
+import { startWatch, stopWatch } from './watcher'
+import {
+  broadcastLocalWrites,
+  getInternetStatus,
+  startInternetSync,
+  testInternetConnection
+} from './internet'
+import { checkForUpdates, downloadUpdate, getUpdateStatus, installUpdate } from './updater'
+
+export function registerIpc(getWindow: () => BrowserWindow | null): void {
+  ipcMain.handle('state:get', async () => loadState())
+
+  ipcMain.handle('dialog:openWorkbook', async (_e, kind: 'read' | 'write' = 'read') => {
+    const win = getWindow()
+    const options = {
+      title: 'Выберите книгу Excel',
+      properties: ['openFile'] as Array<'openFile'>,
+      filters: excelDialogFilters(kind)
+    }
+    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    return result.canceled ? null : result.filePaths[0] ?? null
+  })
+
+  ipcMain.handle('workbook:inspect', async (_e, filePath: string) => inspectWorkbook(filePath))
+  ipcMain.handle('workbook:preview', async (_e, filePath: string, sheet: string) => previewSheet(filePath, sheet))
+
+  ipcMain.handle('central:set', async (_e, filePath: string) => {
+    if (!isReadableWorkbook(filePath)) {
+      throw new Error('Поддерживаются файлы .xlsx, .xlsm и .xls')
+    }
+    const meta = await inspectWorkbook(filePath)
+    const state = await updateState((s) => {
+      s.central = { path: filePath }
+    })
+    await refreshWatch(getWindow)
+    getWindow()?.webContents.send('state:changed')
+    return { state, meta }
+  })
+
+  ipcMain.handle('target:add', async (_e, filePath: string, displayName?: string) => {
+    if (!isReadableWorkbook(filePath)) {
+      throw new Error('Поддерживаются файлы .xlsx, .xlsm и .xls')
+    }
+    await inspectWorkbook(filePath)
+    const target: TargetWorkbook = {
+      id: randomUUID(),
+      path: filePath,
+      displayName: displayName?.trim() || basename(filePath).replace(/\.(xlsx|xlsm|xls)$/i, ''),
+      enabled: true,
+      alias: slugAlias(basename(filePath))
+    }
+    const state = await updateState((s) => {
+      if (!s.targets.some((t) => t.path === filePath)) s.targets.push(target)
+    })
+    getWindow()?.webContents.send('state:changed')
+    return state
+  })
+
+  ipcMain.handle('target:update', async (_e, id: string, patch: Partial<TargetWorkbook>) => {
+    const state = await updateState((s) => {
+      s.targets = s.targets.map((t) => (t.id === id ? { ...t, ...patch, id: t.id } : t))
+    })
+    getWindow()?.webContents.send('state:changed')
+    return state
+  })
+
+  ipcMain.handle('target:remove', async (_e, id: string) => {
+    const state = await updateState((s) => {
+      s.targets = s.targets.filter((t) => t.id !== id)
+      s.rules = s.rules.filter((r) => r.targetId !== id)
+    })
+    getWindow()?.webContents.send('state:changed')
+    return state
+  })
+
+  ipcMain.handle('rule:save', async (_e, rule: SyncRule) => {
+    const state = await updateState((s) => {
+      const idx = s.rules.findIndex((r) => r.id === rule.id)
+      if (idx >= 0) s.rules[idx] = rule
+      else s.rules.push({ ...rule, id: rule.id || randomUUID() })
+    })
+    getWindow()?.webContents.send('state:changed')
+    return state
+  })
+
+  ipcMain.handle('rule:delete', async (_e, id: string) => {
+    const state = await updateState((s) => {
+      s.rules = s.rules.filter((r) => r.id !== id)
+    })
+    getWindow()?.webContents.send('state:changed')
+    return state
+  })
+
+  ipcMain.handle('sync:dryRun', async (_e, request: SyncRequest) => {
+    const state = await loadState()
+    return dryRunSync(state, request)
+  })
+
+  ipcMain.handle('sync:run', async (_e, request: SyncRequest = {}) => {
+    return runSync(getWindow, request)
+  })
+
+  ipcMain.handle('history:restore', async (_e, backupPath: string, targetPath: string) => {
+    await restoreBackup(backupPath, targetPath)
+    await updateState((s) => {
+      s.history.unshift({
+        id: randomUUID(),
+        at: new Date().toISOString(),
+        trigger: 'manual',
+        ok: true,
+        message: `Восстановлена резервная копия файла «${basename(targetPath)}».`,
+        writesApplied: 0,
+        backups: [],
+        errors: []
+      })
+    })
+    getWindow()?.webContents.send('state:changed')
+    return loadState()
+  })
+
+  ipcMain.handle('demo:create', async () => {
+    const demo = await createDemoWorkspace(demoDir())
+    const current = await loadState()
+    const next: AppState = {
+      ...demo.state,
+      settings: current.settings,
+      history: current.history
+    }
+    await saveState(next)
+    await refreshWatch(getWindow)
+    getWindow()?.webContents.send('state:changed')
+    return next
+  })
+
+  ipcMain.handle('settings:save', async (_e, settings: AppSettings) => {
+    const state = await updateState((s) => {
+      s.settings = settings
+    })
+    await refreshWatch(getWindow)
+    await startInternetSync(getWindow())
+    getWindow()?.webContents.send('state:changed')
+    return state
+  })
+
+  ipcMain.handle('fs:openPath', async (_e, filePath: string) => shell.openPath(filePath))
+  ipcMain.handle('fs:showInFolder', async (_e, filePath: string) => {
+    shell.showItemInFolder(filePath)
+  })
+
+  ipcMain.handle('internet:status', async () => getInternetStatus())
+  ipcMain.handle('internet:test', async () => testInternetConnection())
+  ipcMain.handle('internet:randomRoom', async () => ({ roomId: randomRoomId(), passphrase: randomPassphrase() }))
+
+  ipcMain.handle('updates:status', async () => getUpdateStatus())
+  ipcMain.handle('updates:check', async () => checkForUpdates())
+  ipcMain.handle('updates:download', async () => downloadUpdate())
+  ipcMain.handle('updates:install', async () => installUpdate())
+
+  ipcMain.handle('window:minimize', async () => getWindow()?.minimize())
+  ipcMain.handle('window:maximize', async () => {
+    const win = getWindow()
+    if (!win) return false
+    if (win.isMaximized()) win.unmaximize()
+    else win.maximize()
+    return win.isMaximized()
+  })
+  ipcMain.handle('window:close', async () => getWindow()?.hide())
+  ipcMain.handle('window:isMaximized', async () => getWindow()?.isMaximized() ?? false)
+}
+
+export async function runSync(getWindow: () => BrowserWindow | null, request: SyncRequest = {}) {
+  const state = await loadState()
+  const result = await applySync(state, { trigger: 'manual', ...request }, {
+    backupsDir: backupsDir(),
+    backupRetention: state.settings.backupRetention
+  })
+  if (result.log) {
+    await updateState((s) => {
+      s.history.unshift(result.log!)
+      s.history = s.history.slice(0, 200)
+    })
+  }
+  if (result.ok && result.writes.length) {
+    await broadcastLocalWrites(result.writes, await loadState())
+  }
+  getWindow()?.webContents.send('state:changed')
+  getWindow()?.webContents.send('sync:finished', result)
+  return result
+}
+
+export async function refreshWatch(getWindow: () => BrowserWindow | null): Promise<void> {
+  const state = await loadState()
+  if (state.settings.autoWatch && state.central?.path) {
+    await startWatch(state.central.path, () => {
+      void runSync(getWindow, { trigger: 'watch' })
+    })
+  } else {
+    await stopWatch()
+  }
+}
+
+function slugAlias(fileName: string): string {
+  return fileName
+    .replace(/\.(xlsx|xlsm|xls)$/i, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9а-яё]+/gi, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 40) || 'target'
+}

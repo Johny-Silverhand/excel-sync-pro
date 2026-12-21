@@ -1,0 +1,222 @@
+export type SyncMode = 'cell' | 'range' | 'key_sync'
+export type WriteMode = 'overwrite' | 'append'
+export type FilterOp = 'equals' | 'not_equals' | 'contains' | 'gt' | 'lt' | 'not_empty'
+export type DeviceRole = 'master' | 'receiver'
+export type InternetStatus = 'disabled' | 'disconnected' | 'connecting' | 'connected' | 'error'
+
+export interface CellMapping {
+  source: string
+  target: string
+}
+
+export interface ColumnPair {
+  source: string
+  target: string
+}
+
+export interface RowFilter {
+  column: string
+  op: FilterOp
+  value?: string
+}
+
+export interface CellRuleConfig {
+  mappings: CellMapping[]
+}
+
+export interface RangeRuleConfig {
+  sourceSheet: string
+  targetSheet: string
+  sourceRange?: string
+  columnPairs: ColumnPair[]
+  targetStart: string
+  filter?: RowFilter
+  writeMode: WriteMode
+}
+
+export interface KeySyncRuleConfig {
+  sourceSheet: string
+  targetSheet: string
+  sourceKeyColumn: string
+  targetKeyColumn: string
+  columnMappings: ColumnPair[]
+  appendUnmatched: boolean
+  sourceHeaderRow: number
+  targetHeaderRow: number
+}
+
+export interface SyncRule {
+  id: string
+  name: string
+  enabled: boolean
+  targetId: string
+  mode: SyncMode
+  cell?: CellRuleConfig
+  range?: RangeRuleConfig
+  keySync?: KeySyncRuleConfig
+}
+
+export interface TargetWorkbook {
+  id: string
+  path: string
+  displayName: string
+  enabled: boolean
+  alias: string
+}
+
+export interface CentralWorkbook {
+  path: string
+}
+
+export interface SheetMeta {
+  name: string
+  rowCount: number
+  colCount: number
+}
+
+export interface WorkbookMeta {
+  path: string
+  name: string
+  lastModified: string
+  size: number
+  format?: 'xlsx' | 'xlsm' | 'xls'
+  hasMacros?: boolean
+  sheets: SheetMeta[]
+}
+
+export interface SheetPreview {
+  sheet: string
+  headers: string[]
+  rows: Array<Array<string | number | boolean | null>>
+  startRow: number
+  startCol: number
+  rowCount: number
+  colCount: number
+}
+
+export interface PlannedWrite {
+  ruleId: string
+  ruleName: string
+  targetId: string
+  targetName: string
+  targetPath: string
+  sheet: string
+  address: string
+  row?: number
+  oldValue: string | number | boolean | null
+  newValue: string | number | boolean | null
+  valueKind?: 'date' | 'number' | 'boolean' | 'string' | 'empty'
+  kind: 'update' | 'append'
+}
+
+export interface DryRunResult {
+  writes: PlannedWrite[]
+  skipped: Array<{ ruleId: string; reason: string }>
+  errors: Array<{ ruleId?: string; targetId?: string; message: string }>
+  warnings: string[]
+}
+
+export interface SyncLogEntry {
+  id: string
+  at: string
+  trigger: 'manual' | 'watch' | 'rule' | 'target' | 'internet'
+  ok: boolean
+  message: string
+  writesApplied: number
+  backups: BackupRecord[]
+  errors: string[]
+  warnings?: string[]
+}
+
+export interface BackupRecord {
+  id: string
+  targetId: string
+  targetPath: string
+  backupPath: string
+  createdAt: string
+  fileName: string
+}
+
+export interface InternetSyncSettings {
+  enabled: boolean
+  role: DeviceRole
+  serverUrl: string
+  roomId: string
+  passphrase: string
+  deviceName: string
+  aliasBindings: Record<string, string>
+}
+
+export interface AppSettings {
+  autoWatch: boolean
+  backupRetention: number
+  customUpdateFeedUrl: string
+  githubUpdateToken: string
+  internet: InternetSyncSettings
+}
+
+export interface AppState {
+  central: CentralWorkbook | null
+  targets: TargetWorkbook[]
+  rules: SyncRule[]
+  settings: AppSettings
+  history: SyncLogEntry[]
+}
+
+export interface SyncRequest {
+  ruleIds?: string[]
+  targetIds?: string[]
+  trigger?: SyncLogEntry['trigger']
+  dryRun?: boolean
+}
+
+export interface SyncResult {
+  ok: boolean
+  dryRun: boolean
+  writes: PlannedWrite[]
+  applied: number
+  errors: string[]
+  warnings: string[]
+  locked?: boolean
+  log?: SyncLogEntry
+}
+
+export interface UpdateStatus {
+  state: 'idle' | 'checking' | 'available' | 'not-available' | 'downloading' | 'downloaded' | 'error'
+  version?: string
+  progress?: number
+  message?: string
+}
+
+export interface InternetRuntimeStatus {
+  status: InternetStatus
+  message: string
+  peers: number
+  lastError?: string
+}
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  autoWatch: false,
+  backupRetention: 20,
+  customUpdateFeedUrl: '',
+  githubUpdateToken: '',
+  internet: {
+    enabled: false,
+    role: 'master',
+    serverUrl: 'ws://127.0.0.1:8787',
+    roomId: '',
+    passphrase: '',
+    deviceName: '',
+    aliasBindings: {}
+  }
+}
+
+export function emptyState(): AppState {
+  return {
+    central: null,
+    targets: [],
+    rules: [],
+    settings: structuredClone(DEFAULT_SETTINGS),
+    history: []
+  }
+}

@@ -1,0 +1,50 @@
+appId: tech.arach.excelsyncpro
+productName: ExcelSync Pro
+copyright: Copyright © arach tech
+asar: true
+directories:
+  output: release
+  buildResources: build
+files:
+  - out/**/*
+  - package.json
+  - build/icon.ico
+  - build/icon.png
+  - build/tray.png
+extraResources:
+  - from: build/tray.png
+    to: tray.png
+  - from: build/icon.png
+    to: icon.png
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+  artifactName: ${productName}-${version}-${os}-${arch}.${ext}
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: ExcelSync Pro
+  installerLanguages:
+    - ru_RU
+    - en_US
+  language: "1049"
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeader: build/installerHeader.bmp
+  installerSidebar: build/installerSidebar.bmp
+  uninstallDisplayName: ExcelSync Pro
+  artifactName: ${productName}-Setup-${version}.${ext}
+portable:
+  artifactName: ${productName}-Portable-${version}.${ext}
+publish:
+  provider: github
+  owner: Johny-Silverhand
+  repo: excel-sync-pro

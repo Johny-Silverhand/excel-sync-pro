@@ -1,0 +1,9 @@
+services:
+  excel-sync-relay:
+    build: .
+    container_name: excel-sync-pro-relay
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    environment:
+      PORT: "8787"
