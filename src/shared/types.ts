@@ -152,6 +152,7 @@ export interface AppSettings {
   backupRetention: number
   customUpdateFeedUrl: string
   githubUpdateToken: string
+  onboardingCompleted: boolean
   internet: InternetSyncSettings
 }
 
@@ -200,6 +201,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   backupRetention: 20,
   customUpdateFeedUrl: '',
   githubUpdateToken: '',
+  onboardingCompleted: false,
   internet: {
     enabled: false,
     role: 'master',

@@ -134,7 +134,7 @@ const previewBySheet: Record<string, Array<Array<string | number | boolean | nul
 }
 
 export function createMockApi() {
-  let state = structuredClone(demoState)
+  let state = emptyState()
   const listeners: Record<string, Array<(payload?: unknown) => void>> = {}
 
   const emit = (channel: string, payload?: unknown) => {
@@ -249,7 +249,7 @@ export function createMockApi() {
     }),
     restoreBackup: async () => state,
     createDemo: async () => {
-      state = structuredClone(demoState)
+      state = { ...structuredClone(demoState), settings: state.settings, history: state.history }
       return state
     },
     saveSettings: async (settings: AppState['settings']) => {

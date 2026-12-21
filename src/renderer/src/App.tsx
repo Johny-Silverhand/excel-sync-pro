@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import logoUrl from '../../../assets/logo.svg'
 import { api } from './api'
+import { HelpTip } from './HelpTip'
+import { OnboardingTour } from './OnboardingTour'
 import {
   DEFAULT_SETTINGS,
   type AppSettings,
@@ -61,6 +63,8 @@ export default function App() {
   const [locked, setLocked] = useState(false)
   const [editing, setEditing] = useState<SyncRule | null>(null)
   const [maximized, setMaximized] = useState(false)
+  const [tourOpen, setTourOpen] = useState(false)
+  const [syncDone, setSyncDone] = useState(false)
 
   const refresh = async () => {
     const next = await api().getState()
@@ -84,7 +88,12 @@ export default function App() {
   }
 
   useEffect(() => {
-    void refresh()
+    void refresh().then(() => undefined)
+    void api()
+      .getState()
+      .then((next) => {
+        if (!next.settings.onboardingCompleted) setTourOpen(true)
+      })
     void api().internetStatus().then(setInternet)
     void api().updateStatus().then(setUpdates)
     void api().isMaximized().then(setMaximized)
@@ -117,7 +126,10 @@ export default function App() {
     try {
       const result = await api().syncNow(request)
       if (result.warnings?.length) pushToast('warn', result.warnings[0])
-      if (result.ok) pushToast('success', `Синхронизация завершена: ${result.applied} яч.`)
+      if (result.ok) {
+        setSyncDone(true)
+        pushToast('success', `Синхронизация завершена: ${result.applied} яч.`)
+      }
       else {
         setLastError(result.errors[0] ?? 'Ошибка синхронизации')
         setLocked(Boolean(result.locked))
@@ -154,6 +166,9 @@ export default function App() {
           <span className={`pill net ${internet.status === 'connected' ? 'on' : ''}`}>
             Интернет: {internet.status === 'disabled' ? 'выкл.' : internet.message}
           </span>
+          <button className="btn tour-launch" data-tour="tour-replay" onClick={() => setTourOpen(true)}>
+            Обучение
+          </button>
         </div>
         <div className="controls">
           <button className="winbtn" onClick={() => void api().minimize()} aria-label="Свернуть">
@@ -181,6 +196,9 @@ export default function App() {
           </button>
           <button className={tab === 'settings' ? 'active' : ''} onClick={() => setTab('settings')}>
             Настройки
+          </button>
+          <button className="tour-launch" onClick={() => setTourOpen(true)}>
+            Обучение
           </button>
         </nav>
 
@@ -233,7 +251,11 @@ export default function App() {
             />
           )}
 
-          {tab === 'history' && <HistoryView state={state} onRefresh={refresh} onToast={pushToast} />}
+          {tab === 'history' && (
+            <div data-tour="tour-history">
+              <HistoryView state={state} onRefresh={refresh} onToast={pushToast} />
+            </div>
+          )}
 
           {tab === 'settings' && (
             <SettingsView
@@ -244,6 +266,7 @@ export default function App() {
               onToast={pushToast}
               setInternet={setInternet}
               setUpdates={setUpdates}
+              onReplayTour={() => setTourOpen(true)}
             />
           )}
         </main>
@@ -281,6 +304,39 @@ export default function App() {
           </div>
         ))}
       </div>
+
+      {tourOpen && (
+        <OnboardingTour
+          state={state}
+          editing={editing}
+          dryRun={dryRun}
+          syncDone={syncDone}
+          onTab={setTab}
+          onPrepareStep={(step) => {
+            if (step === 4 && state.targets[0] && !editing) {
+              setEditing(emptyRule(state.targets[0].id))
+            }
+          }}
+          onFillExample={() => {
+            const targetId = state.targets[0]?.id ?? ''
+            setEditing({
+              ...emptyRule(targetId),
+              name: 'Мой первый перенос',
+              mode: 'cell',
+              cell: {
+                mappings: [{ source: 'Итоги!B5', target: 'Отчёт!C7' }]
+              }
+            })
+          }}
+          onClose={async (completed) => {
+            setTourOpen(false)
+            if (completed) {
+              await api().saveSettings({ ...state.settings, onboardingCompleted: true })
+              await refresh()
+            }
+          }}
+        />
+      )}
     </div>
   )
 }
@@ -315,17 +371,18 @@ function Dashboard(props: {
 
   if (!state.central) {
     return (
-      <div className="card empty">
+      <div className="card empty" data-tour="tour-welcome">
         <div>
           <img className="hero-logo" src={logoUrl} alt="" />
           <h2>Добро пожаловать в ExcelSync Pro</h2>
           <p className="muted">Выберите центральную книгу Excel или создайте демо-проект, чтобы сразу проверить все режимы синхронизации.</p>
           <div className="row" style={{ justifyContent: 'center', marginTop: 16 }}>
-            <button className="btn primary" onClick={() => void pickCentral()}>
+            <button className="btn primary" data-tour="tour-central-pick" onClick={() => void pickCentral()}>
               Выбрать центральную таблицу
             </button>
             <button
               className="btn good"
+              data-tour="tour-demo"
               onClick={async () => {
                 await api().createDemo()
                 await props.onRefresh()
@@ -341,15 +398,15 @@ function Dashboard(props: {
   }
 
   return (
-    <div className="grid-2">
-      <section className="card">
+    <div className="grid-2" data-tour="tour-welcome">
+      <section className="card" data-tour="tour-central">
         <div className="spread">
           <h2>Центральная таблица</h2>
           <div className="row">
-            <button className="btn" onClick={() => void pickCentral()}>
+            <button className="btn" data-tour="tour-central-pick" onClick={() => void pickCentral()}>
               Сменить файл
             </button>
-            <button className="btn" onClick={() => void api().createDemo().then(props.onRefresh)}>
+            <button className="btn" data-tour="tour-demo" onClick={() => void api().createDemo().then(props.onRefresh)}>
               Создать демо-проект
             </button>
           </div>
@@ -393,7 +450,7 @@ function Dashboard(props: {
         {preview && <PreviewTable preview={preview} />}
       </section>
 
-      <section className="card">
+      <section className="card" data-tour="tour-targets">
         <div className="spread">
           <h2>Подключённые таблицы</h2>
           <button className="btn" onClick={() => void addTarget()}>
@@ -460,10 +517,10 @@ function Dashboard(props: {
         </div>
         <hr className="sep" />
         <div className="row">
-          <button className="btn primary" disabled={props.busy} onClick={() => void props.onSync()}>
+          <button className="btn primary" data-tour="tour-sync" disabled={props.busy} onClick={() => void props.onSync()}>
             Синхронизировать сейчас
           </button>
-          <button className="btn" onClick={() => void props.onDryRun()}>
+          <button className="btn" data-tour="tour-preview" onClick={() => void props.onDryRun()}>
             Предпросмотр
           </button>
         </div>
@@ -538,6 +595,7 @@ function RulesView(props: {
         <hr className="sep" />
         <button
           className="btn"
+          data-tour="tour-preview"
           onClick={async () => {
             props.setDryRun(await api().dryRun({}))
           }}
@@ -658,7 +716,7 @@ function RuleEditor(props: {
   return (
     <div className="field">
       <h2>Конструктор правил</h2>
-      <label>
+      <label data-tour="tour-rule-name">
         Название
         <input value={rule.name} onChange={(e) => patch({ name: e.target.value })} />
       </label>
@@ -672,8 +730,11 @@ function RuleEditor(props: {
           ))}
         </select>
       </label>
-      <label>
-        Режим
+      <label data-tour="tour-rule-mode">
+        <span className="row">
+          Режим
+          <HelpTip text="Ячейка → Ячейка переносит отдельные ячейки. Диапазон / Колонки копирует строки и колонки, можно задать фильтр. Строки по ключу обновляют совпадения по ключевой колонке." />
+        </span>
         <select value={rule.mode} onChange={(e) => patch({ mode: e.target.value as SyncRule['mode'] })}>
           <option value="cell">Ячейка → Ячейка</option>
           <option value="range">Диапазон / Колонки</option>
@@ -787,7 +848,10 @@ function RuleEditor(props: {
           </label>
           <div className="grid-3">
             <label>
-              Фильтр: колонка
+              <span className="row">
+                Фильтр: колонка
+                <HelpTip text="Фильтр оставляет только строки источника, которые подходят под условие: равно, не равно, содержит, больше, меньше или не пусто." />
+              </span>
               <input
                 value={rule.range.filter?.column ?? ''}
                 onChange={(e) =>
@@ -879,7 +943,10 @@ function RuleEditor(props: {
           </label>
           <div className="grid-2">
             <label>
-              Ключ источника
+              <span className="row">
+                Ключ источника
+                <HelpTip text="Ключевая колонка, например Артикул, ID или ФИО. По ней ExcelSync Pro находит одну и ту же строку в центральной и целевой таблице." />
+              </span>
               <input
                 value={rule.keySync.sourceKeyColumn}
                 onChange={(e) => patch({ keySync: { ...rule.keySync!, sourceKeyColumn: e.target.value } })}
@@ -995,7 +1062,10 @@ function applyPick(
 function HistoryView(props: { state: AppState; onRefresh: () => Promise<void>; onToast: (kind: string, message: string) => void }) {
   return (
     <section className="card">
-      <h2>История синхронизаций</h2>
+      <h2>
+        История синхронизаций
+        <HelpTip text="Перед каждой записью ExcelSync Pro сохраняет резервную копию целевой книги. Кнопка «Восстановить» возвращает файл к состоянию до синхронизации." />
+      </h2>
       <div className="list">
         {props.state.history.map((entry) => (
           <div className="item" key={entry.id}>
@@ -1044,6 +1114,7 @@ function SettingsView(props: {
   onToast: (kind: string, message: string) => void
   setInternet: (status: InternetRuntimeStatus) => void
   setUpdates: (status: UpdateStatus) => void
+  onReplayTour: () => void
 }) {
   const [settings, setSettings] = useState<AppSettings>(props.state.settings ?? DEFAULT_SETTINGS)
   useEffect(() => setSettings(props.state.settings), [props.state.settings])
@@ -1058,13 +1129,22 @@ function SettingsView(props: {
   return (
     <div className="grid-2">
       <section className="card field">
-        <h2>Основные</h2>
+        <div className="spread">
+          <h2>Основные</h2>
+          <button className="btn" onClick={props.onReplayTour}>
+            Обучение
+          </button>
+        </div>
         <div className="spread">
           <div>
-            <strong>Автонаблюдение за центральной таблицей</strong>
+            <strong>
+              Автонаблюдение за центральной таблицей
+              <HelpTip text="Если включить авто-слежение, ExcelSync Pro подождёт 800 мс после сохранения центральной книги и запустит включённые правила." />
+            </strong>
             <div className="muted small">Синхронизация запускается через 800 мс после сохранения файла.</div>
           </div>
           <button
+            data-tour="tour-autowatch"
             className={`switch ${settings.autoWatch ? 'on' : ''}`}
             onClick={() => void save({ ...settings, autoWatch: !settings.autoWatch })}
           >
@@ -1072,7 +1152,10 @@ function SettingsView(props: {
           </button>
         </div>
         <label>
-          Хранить резервных копий на файл
+          <span className="row">
+            Хранить резервных копий на файл
+            <HelpTip text="Сколько последних резервных копий хранить для каждой целевой книги. Старые копии удаляются автоматически." />
+          </span>
           <input
             type="number"
             min={1}
@@ -1085,7 +1168,7 @@ function SettingsView(props: {
       </section>
 
       <section className="card field">
-        <h2>Обновления</h2>
+        <h2 data-tour="tour-updates">Обновления</h2>
         <div className="muted">{props.updates.message ?? 'Канал GitHub Releases: Johny-Silverhand/excel-sync-pro'}</div>
         {typeof props.updates.progress === 'number' && (
           <div className="progress">
@@ -1102,7 +1185,10 @@ function SettingsView(props: {
           />
         </label>
         <label>
-          Токен GitHub для приватного репозитория
+          <span className="row">
+            Токен GitHub для приватного репозитория
+            <HelpTip text="Для закрытого репозитория укажите токен GitHub только на чтение. Он хранится локально и нужен, чтобы скачать установщик обновления." />
+          </span>
           <input
             type="password"
             autoComplete="off"
@@ -1131,7 +1217,10 @@ function SettingsView(props: {
 
       <section className="card field" style={{ gridColumn: '1 / -1' }}>
         <div className="spread">
-          <h2>Интернет-синхронизация</h2>
+          <h2 data-tour="tour-internet">
+            Интернет-синхронизация
+            <HelpTip text="По умолчанию выключена. Главный ПК отправляет зашифрованные изменения, ведомый ПК применяет их к локальным таблицам. Сервер не видит содержимое книг." />
+          </h2>
           <button
             className={`switch ${settings.internet.enabled ? 'on' : ''}`}
             onClick={() =>
